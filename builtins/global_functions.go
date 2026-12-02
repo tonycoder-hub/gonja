@@ -129,12 +129,49 @@ func joinerFunction(_ *exec.Evaluator, params *exec.VarArgs) *exec.Value {
 	return exec.AsValue(j.String)
 }
 
-func namespaceFunction(_ *exec.Evaluator, params *exec.VarArgs) map[string]any {
+// namespaceFunction matches Jinja2's Namespace(*args, **kwargs), which delegates to
+// dict(*args, **kwargs): copy at most one positional mapping, then apply keyword
+// arguments so they override keys from that mapping.
+func namespaceFunction(_ *exec.Evaluator, params *exec.VarArgs) (map[string]any, error) {
+	if n := len(params.Args); n > 1 {
+		return nil, exec.ErrInvalidCall(errors.Errorf("dict expected at most 1 argument, got %d", n))
+	}
+
 	ns := map[string]any{}
+	if len(params.Args) == 1 {
+		arg := params.Args[0]
+		if !arg.IsDict() {
+			return nil, exec.ErrInvalidCall(namespaceNonMappingError(arg))
+		}
+		for _, pair := range arg.Items() {
+			ns[pair.Key.String()] = pair.Value
+		}
+	}
 	for key, value := range params.KwArgs {
 		ns[key] = value
 	}
-	return ns
+	return ns, nil
+}
+
+// namespaceNonMappingError reports the same failure dict() raises in Jinja2 when
+// its single positional argument is not a mapping.
+func namespaceNonMappingError(arg *exec.Value) error {
+	switch {
+	case arg.IsNil():
+		return errors.New("'NoneType' object is not iterable")
+	case arg.IsBool():
+		return errors.New("'bool' object is not iterable")
+	case arg.IsInteger():
+		return errors.New("'int' object is not iterable")
+	case arg.IsFloat():
+		return errors.New("'float' object is not iterable")
+	case arg.IsString():
+		return errors.New("dictionary update sequence element #0 has length 1; 2 is required")
+	case arg.IsList():
+		return errors.New("cannot convert dictionary update sequence element #0 to a sequence")
+	default:
+		return errors.Errorf("'%s' object is not iterable", arg.String())
+	}
 }
 
 func lipSumFunction(_ *exec.Evaluator, params *exec.VarArgs) *exec.Value {
